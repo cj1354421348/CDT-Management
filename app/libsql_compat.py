@@ -46,28 +46,140 @@ def _description_keys(description: Any) -> tuple[str, ...]:
             keys.append(item)
         else:
             try:
-                keys.append(str(item[0]))
+                name = item[0]
+                keys.append("" if name is None else str(name))
             except Exception:  # noqa: BLE001
                 keys.append(str(item))
     return tuple(keys)
 
 
+def _split_select_items(text: str) -> list[str]:
+    """按顶层逗号切 SELECT 列表，忽略括号和引号里的逗号。"""
+    items: list[str] = []
+    start = 0
+    depth = 0
+    quote = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == quote:
+                if index + 1 < len(text) and text[index + 1] == quote:
+                    index += 2
+                    continue
+                quote = ""
+            elif char == "\\" and quote in ("'", '"'):
+                index += 2
+                continue
+        elif char in ("'", '"', "`"):
+            quote = char
+        elif char == "[":
+            quote = "]"
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        elif char == "," and depth == 0:
+            items.append(text[start:index].strip())
+            start = index + 1
+        index += 1
+    items.append(text[start:].strip())
+    return items
+
+
+def _top_level_keyword(text: str, keyword: str) -> int:
+    """返回 FROM 等关键字在顶层的位置；忽略引号和括号内的文本。"""
+    depth = 0
+    quote = ""
+    want = keyword.upper()
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == quote:
+                if index + 1 < len(text) and text[index + 1] == quote:
+                    index += 2
+                    continue
+                quote = ""
+            elif char == "\\" and quote in ("'", '"'):
+                index += 2
+                continue
+        elif char in ("'", '"', "`"):
+            quote = char
+        elif char == "[":
+            quote = "]"
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0 and text[index : index + len(want)].upper() == want:
+            before = text[index - 1] if index else " "
+            after = text[index + len(want)] if index + len(want) < len(text) else " "
+            if not (before.isalnum() or before == "_") and not (after.isalnum() or after == "_"):
+                return index
+        index += 1
+    return -1
+
+
+def _clean_identifier(name: str) -> str:
+    name = name.strip()
+    if len(name) >= 2:
+        pairs = {'"': '"', "'": "'", "`": "`", "[": "]"}
+        if name[0] in pairs and name[-1] == pairs[name[0]]:
+            name = name[1:-1]
+    return name
+
+
+def _select_item_name(item: str) -> str:
+    item = item.strip()
+    # 去掉顶层 AS alias
+    match = re.search(r"\s+AS\s+([A-Za-z_][\w$]*|\"[^\"]+\"|`[^`]+`|\[[^\]]+\])\s*$", item, re.I)
+    if match:
+        return _clean_identifier(match.group(1))
+    # 兼容 COUNT(*) c 这种省略 AS 的别名
+    match = re.search(r"\s+([A-Za-z_][\w$]*|\"[^\"]+\"|`[^`]+`|\[[^\]]+\])\s*$", item)
+    if match and not re.search(r"[+\-*/%<>=|&]\s*$", item[: match.start()]):
+        head = item[: match.start()].strip()
+        if head and not head.endswith((".", "::")):
+            return _clean_identifier(match.group(1))
+    # 简单列名，支持 table.column
+    if re.fullmatch(r"[A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)?", item):
+        return item.rsplit(".", 1)[-1]
+    if re.fullmatch(r"\"[^\"]+\"|`[^`]+`|\[[^\]]+\]", item):
+        return _clean_identifier(item)
+    return item
+
+
+def _select_table(text: str) -> str:
+    text = text.strip()
+    if not text or text.startswith("("):
+        return ""
+    match = re.match(r"([A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)?|\"[^\"]+\"|`[^`]+`|\[[^\]]+\])", text)
+    if not match:
+        return ""
+    return _clean_identifier(match.group(1)).rsplit(".", 1)[-1]
+
+
 class _Row:
     """提供 sqlite3.Row 的核心访问方式：row["col"]、row[0]、dict(row)。"""
 
-    __slots__ = ("_keys", "_values", "_index")
+    __slots__ = ("_keys", "_values", "_index", "_lower_index")
 
     def __init__(self, keys: tuple[str, ...], values: tuple[Any, ...]):
         self._keys = keys
         self._values = values
         self._index = {key: idx for idx, key in enumerate(keys)}
+        self._lower_index = {key.lower(): idx for idx, key in enumerate(keys) if key}
 
     def __getitem__(self, key: Any) -> Any:
         if isinstance(key, str):
-            try:
-                idx = self._index[key]
-            except KeyError as exc:
-                raise IndexError(f"No item with key {key!r}") from exc
+            idx = self._index.get(key)
+            if idx is None:
+                idx = self._lower_index.get(key.lower())
+            if idx is None:
+                raise IndexError(
+                    f"No item with key {key!r}; available={self._keys!r}"
+                )
             return self._values[idx]
         return self._values[key]
 
@@ -230,6 +342,37 @@ class LibsqlConnection:
     def in_transaction(self) -> bool:
         return self._tx_active
 
+    def _fallback_column_names(self, sql: str, count: int) -> tuple[str, ...] | None:
+        """远程 describe 没带列名时，从简单 SELECT 列表/表结构补列名。"""
+        match = re.match(r"^\s*SELECT\b", sql, re.I)
+        if not match:
+            return None
+        body = sql[match.end():]
+        body = re.sub(r"^\s*(?:DISTINCT|ALL)\b\s*", "", body, count=1, flags=re.I)
+        from_pos = _top_level_keyword(body, "FROM")
+        select_part = body[:from_pos] if from_pos >= 0 else body
+        table_part = body[from_pos + 4:] if from_pos >= 0 else ""
+
+        names: list[str] = []
+        for item in _split_select_items(select_part):
+            if item == "*" or item.endswith(".*"):
+                table = _select_table(table_part)
+                if not table:
+                    return None
+                try:
+                    raw = self._raw.execute(f"PRAGMA table_info({table})").fetchall()
+                except Exception:  # noqa: BLE001
+                    return None
+                columns = [str(row[1]) for row in (raw or [])]
+                if not columns:
+                    return None
+                names.extend(columns)
+            else:
+                names.append(_select_item_name(item))
+        if len(names) != count:
+            return None
+        return tuple(names)
+
     def _run(self, sql: str, params: Iterable[Any] = ()) -> _LibsqlCursor:
         sql_text = str(sql)
         args = () if params is None else tuple(params)
@@ -268,6 +411,16 @@ class LibsqlConnection:
                 fetched = raw_cur.fetchall()
                 if fetched:
                     rows = [tuple(row) for row in fetched]
+
+            # 部分 Turso/libSQL 远程 describe 响应不带列名（或名字为空），
+            # 不能直接拿 description 做 Row 索引；从 SQL/表结构补一份。
+            if keys and (
+                any(not key for key in keys)
+                or (rows and len(rows[0]) != len(keys))
+            ):
+                fallback = self._fallback_column_names(sql_text, len(rows[0]) if rows else len(keys))
+                if fallback:
+                    keys = fallback
 
             return _LibsqlCursor(keys, rows, lastrowid, rowcount)
         finally:

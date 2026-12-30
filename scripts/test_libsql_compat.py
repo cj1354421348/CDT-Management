@@ -88,6 +88,25 @@ class FakeRawConnection:
         self.closed = True
 
 
+class FakeEmptyNamesRaw(FakeRawConnection):
+    """模拟远程 describe 不带列名：列数正确但 column.name 为空。"""
+
+    def execute(self, sql, params=()):
+        self.calls.append((sql, tuple(params)))
+        upper = sql.lstrip().upper()
+        if upper.startswith("PRAGMA TABLE_INFO"):
+            return FakeCursor(
+                rows=[(0, "key", "TEXT", 0, None, 0), (1, "value", "TEXT", 0, None, 0)]
+            )
+        if upper.startswith("SELECT"):
+            return FakeCursor(
+                rows=[("a", "b")],
+                description=(("", None, None, None, None, None, None),
+                             ("", None, None, None, None, None, None)),
+            )
+        return FakeCursor(lastrowid=7, rowcount=1)
+
+
 class LibsqlCompatTest(unittest.TestCase):
     def test_row_mapping_and_index(self):
         row = libsql_compat._Row(("id", "label"), (7, "测试"))
@@ -97,6 +116,9 @@ class LibsqlCompatTest(unittest.TestCase):
         self.assertEqual(row.get("missing", "x"), "x")
         with self.assertRaises(IndexError):
             _ = row["missing"]
+        upper = libsql_compat._Row(("KEY", "VALUE"), ("a", "b"))
+        self.assertEqual(upper["key"], "a")
+        self.assertEqual(upper["value"], "b")
 
     def test_cursor_fetch_all_and_iteration(self):
         cur = libsql_compat._LibsqlCursor(
@@ -151,6 +173,20 @@ class LibsqlCompatTest(unittest.TestCase):
         self.assertFalse(conn.in_transaction)
         self.assertTrue(finished.wait(1.0), "COMMIT 后等待的线程应能继续")
         thread.join(1.0)
+
+    def test_empty_description_names_fallback(self):
+        raw = FakeEmptyNamesRaw()
+        fake_libsql = types.SimpleNamespace(connect=lambda *a, **k: raw)
+        with mock.patch.dict(sys.modules, {"libsql": fake_libsql}):
+            conn = libsql_compat.LibsqlConnection("libsql://x", "tok")
+
+        row = conn.execute("SELECT key, value FROM settings").fetchone()
+        self.assertEqual(row["key"], "a")
+        self.assertEqual(row["value"], "b")
+
+        row = conn.execute("SELECT * FROM settings").fetchone()
+        self.assertEqual(row["key"], "a")
+        self.assertEqual(row["value"], "b")
 
     def test_master_key_env_base64_and_hex(self):
         key = bytes(range(32))

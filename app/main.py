@@ -35,6 +35,10 @@ def create_app() -> FastAPI:
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
+    if settings.TURSO_DATABASE_URL:
+        # 无持久卷部署必须提供 CDT_MASTER_KEY（或持久保存的 master.key）；
+        # 在启动阶段就校验，避免服务看似正常、直到首次登录/加密凭据时才发现密钥缺失。
+        security.master_key()
     db.init_db()
     _bootstrap_admin()
 

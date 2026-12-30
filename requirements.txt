@@ -3,6 +3,9 @@ uvicorn>=0.30,<1.0
 cryptography>=43.0
 requests>=2.32
 PySocks>=1.7.1
+# Turso/libSQL 原生扩展：上游目前只为 Linux x86_64、Windows、macOS 提供 wheel。
+# Linux arm64 构建时跳过安装，本地 SQLite 仍可正常使用；arm64 镜像暂不支持 Turso。
+libsql>=0.1.11,<0.2; platform_system != "Linux" or platform_machine == "x86_64"
 aliyun-python-sdk-core>=2.16.0
 aliyun-python-sdk-ecs>=2.24.0
 # zoneinfo 的时区库：python:slim / 精简版 Windows 自带没有 tzdata，

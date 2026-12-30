@@ -18,6 +18,21 @@ DB_PATH = DATA_DIR / "cdt-management.db"
 MASTER_KEY_PATH = DATA_DIR / "master.key"
 LOG_DIR = DATA_DIR / "logs"
 
+# 可选：Turso/libSQL 远程数据库。配置 TURSO_DATABASE_URL 后，所有读写直接走
+# Turso，不再需要本地数据库文件，因此部署时不再需要持久卷。
+# TURSO_AUTH_TOKEN 是 Turso 数据库令牌；CDT_MASTER_KEY 用于替代 /data/master.key，
+# 详见 app/security.py。
+TURSO_DATABASE_URL = (
+    os.environ.get("TURSO_DATABASE_URL")
+    or os.environ.get("CDT_TURSO_DATABASE_URL")
+    or ""
+).strip()
+TURSO_AUTH_TOKEN = (
+    os.environ.get("TURSO_AUTH_TOKEN")
+    or os.environ.get("CDT_TURSO_AUTH_TOKEN")
+    or ""
+).strip()
+
 LISTEN_HOST = os.environ.get("CDT_LISTEN_HOST", "0.0.0.0")
 LISTEN_PORT = int(os.environ.get("CDT_LISTEN_PORT", "8080"))
 

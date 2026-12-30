@@ -82,7 +82,45 @@ def _repair_text_mode_key(path, raw: bytes) -> bytes:
     return fixed
 
 
+def _master_key_from_env() -> bytes | None:
+    """读取 CDT_MASTER_KEY；支持 32 字节密钥的 base64 或 64 位十六进制写法。"""
+    raw = (os.environ.get("CDT_MASTER_KEY") or "").strip()
+    if not raw:
+        return None
+    try:
+        if len(raw) == 64:
+            key = bytes.fromhex(raw)
+        else:
+            padded = raw + "=" * (-len(raw) % 4)
+            key = base64.b64decode(padded, altchars=b"-_")
+    except Exception as exc:
+        raise RuntimeError(
+            "CDT_MASTER_KEY 格式无效：需要 32 字节主密钥的 base64 或 64 位十六进制字符串"
+        ) from exc
+    if len(key) != 32:
+        raise RuntimeError(
+            f"CDT_MASTER_KEY 解码后必须是 32 字节，当前为 {len(key)} 字节"
+        )
+    return key
+
+
 def _load_master_key() -> bytes:
+    env_key = _master_key_from_env()
+    if env_key is not None:
+        return env_key
+
+    if settings.TURSO_DATABASE_URL:
+        if not settings.MASTER_KEY_PATH.exists():
+            raise RuntimeError(
+                "已配置 TURSO_DATABASE_URL，但未设置 CDT_MASTER_KEY 且本地没有 master.key。"
+                "无持久卷部署必须设置 CDT_MASTER_KEY（32 字节主密钥的 base64 或 64 位十六进制），"
+                "否则容器重启后加密凭据与登录态会失效。"
+            )
+        log.warning(
+            "检测到 TURSO_DATABASE_URL 但未设置 CDT_MASTER_KEY：将使用本地 master.key。"
+            "请确保该文件持久保存，或改用固定的 CDT_MASTER_KEY。"
+        )
+
     settings.ensure_dirs()
     path = settings.MASTER_KEY_PATH
     try:

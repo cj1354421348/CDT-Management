@@ -1,4 +1,4 @@
-"""SQLite 存储层：建表、迁移、每线程独立连接（WAL）。"""
+"""SQLite 存储层：建表、迁移；本地模式每线程独立连接（WAL），配置 Turso 时走 libSQL 单连接包装。"""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from . import settings
 _local = threading.local()
 _init_lock = threading.Lock()
 _initialized = False
+_turso_conn = None
+_turso_lock = threading.Lock()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -514,7 +516,35 @@ DEFAULTS: dict[str, str] = {
 }
 
 
-def connect() -> sqlite3.Connection:
+def _connect_turso():
+    global _turso_conn
+    if _turso_conn is not None:
+        return _turso_conn
+    with _turso_lock:
+        if _turso_conn is not None:
+            return _turso_conn
+
+        url = settings.TURSO_DATABASE_URL
+        token = settings.TURSO_AUTH_TOKEN
+        if not url.startswith(("libsql://", "http://", "https://")):
+            raise RuntimeError(
+                "TURSO_DATABASE_URL 必须以 libsql://、http:// 或 https:// 开头"
+            )
+        if not token:
+            raise RuntimeError(
+                "已设置 TURSO_DATABASE_URL，但 TURSO_AUTH_TOKEN 为空；请配置 Turso 数据库令牌"
+            )
+
+        from .libsql_compat import LibsqlConnection
+
+        _turso_conn = LibsqlConnection(url, token)
+        return _turso_conn
+
+
+def connect():
+    if settings.TURSO_DATABASE_URL:
+        return _connect_turso()
+
     conn = getattr(_local, "conn", None)
     if conn is not None:
         return conn
@@ -823,11 +853,17 @@ def init_db() -> None:
         conn = connect()
         conn.executescript(SCHEMA)
         _migrate(conn)
-        for key, value in DEFAULTS.items():
-            conn.execute(
-                "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO NOTHING",
-                (key, value),
-            )
+        conn.execute("BEGIN")
+        try:
+            for key, value in DEFAULTS.items():
+                conn.execute(
+                    "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO NOTHING",
+                    (key, value),
+                )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
         _initialized = True
 
 

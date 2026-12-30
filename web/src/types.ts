@@ -930,4 +930,3 @@ export type CostRecommendation = {
   accounts: CostAccountAdvice[]
   members: CostMemberAdvice[]
 }
-

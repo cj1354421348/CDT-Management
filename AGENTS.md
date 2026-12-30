@@ -1,6 +1,6 @@
 # cdt-management · Agent 协作规则
 
-仓库：`BeacherZ/CDT-Management`（当前工作目录）。后端 Python（`app/`），前端 React + Vite（`web/`）。
+仓库：`cj1354421348/CDT-Management`（当前工作目录）。后端 Python（`app/`），前端 React + Vite（`web/`）。
 
 ## 分支与渠道
 

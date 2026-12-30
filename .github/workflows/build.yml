@@ -31,7 +31,7 @@ on:
   workflow_dispatch:
 
 env:
-  IMAGE: ghcr.io/beacherz/cdt-management
+  IMAGE: ghcr.io/cj1354421348/cdt-management
 
 jobs:
   image:

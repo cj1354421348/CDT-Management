@@ -232,13 +232,13 @@
 ### 方式一：一键脚本（最省事）
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/BeacherZ/cdt-management/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/cj1354421348/CDT-Management/main/install.sh | bash
 ```
 
 内部走 `docker run`；没装 Docker 会自动装。换端口或目录加环境变量：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/BeacherZ/cdt-management/main/install.sh | PORT=18282 DIR=/srv/cdt bash
+curl -fsSL https://raw.githubusercontent.com/cj1354421348/CDT-Management/main/install.sh | PORT=18282 DIR=/srv/cdt bash
 ```
 
 **升级**：重跑同一条命令。已是最新就不动容器，有新版本才重建，数据不动。
@@ -249,7 +249,7 @@ curl -fsSL https://raw.githubusercontent.com/BeacherZ/cdt-management/main/instal
 ```yaml
 services:
   cdt-management:
-    image: ghcr.io/beacherz/cdt-management:latest
+    image: ghcr.io/cj1354421348/cdt-management:latest
     container_name: cdt-management
     restart: unless-stopped
     init: true
@@ -288,13 +288,13 @@ docker run -d --name cdt-management --restart unless-stopped --init \
   -e TZ=Asia/Shanghai \
   -e CDT_DATA_DIR=/data \
   -v /opt/docker/cdt-management:/data \
-  ghcr.io/beacherz/cdt-management:latest
+  ghcr.io/cj1354421348/cdt-management:latest
 ```
 
 **升级**：
 
 ```bash
-docker pull ghcr.io/beacherz/cdt-management:latest
+docker pull ghcr.io/cj1354421348/cdt-management:latest
 docker rm -f cdt-management
 
 # 再把上面那条 docker run 原样粘一次，挂载目录不动，数据不会丢
@@ -308,10 +308,10 @@ Windows 挂载路径写成 `-v D:/docker/cdt-management:/data`。
 
 ```bash
 # 只删本项目（容器、镜像和数据目录一起删）
-curl -fsSL https://raw.githubusercontent.com/BeacherZ/cdt-management/main/install.sh | UNINSTALL=1 bash
+curl -fsSL https://raw.githubusercontent.com/cj1354421348/CDT-Management/main/install.sh | UNINSTALL=1 bash
 
 # 连 Docker 一起卸（本机所有容器和镜像都会没）
-curl -fsSL https://raw.githubusercontent.com/BeacherZ/cdt-management/main/install.sh | UNINSTALL=docker bash
+curl -fsSL https://raw.githubusercontent.com/cj1354421348/CDT-Management/main/install.sh | UNINSTALL=docker bash
 ```
 
 两条都会再确认一次 `yes`。
